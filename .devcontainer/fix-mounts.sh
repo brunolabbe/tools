@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 #
-# Hands the container user its own mount points.
+# Hands the container user its own mount points, and a cloned workspace.
 #
 # Docker creates a fresh named volume owned by root whenever the path it mounts
 # onto did not exist in the image — which is the case for every
-# `node_modules` under /workspaces, since the workspace itself is a bind mount
-# from the host. Without this, the first `npm install` fails with EACCES on a
+# `node_modules` under /workspaces, since the workspace itself is mounted over
+# whatever the image had there. Without this, the first `npm install` fails with EACCES on a
 # directory the agent cannot chown, and the failure reads like a broken
 # devcontainer rather than a mount detail.
 #
-# Runs once, from postCreateCommand, via a no-argument sudo rule.
+# Runs from post-create.sh, via a no-argument sudo rule. Idempotent.
 
 set -euo pipefail
 
@@ -38,5 +38,21 @@ for dir in "${node_modules_dirs[@]}"; do
   find "$dir" \( ! -user "${USERNAME}" -o ! -group "${USERNAME}" \) \
     -exec chown -h "${USERNAME}:${USERNAME}" {} +
 done
+
+# A workspace cloned into a volume (README.md, "Getting started"). VS Code runs
+# git there as root, from a helper container: the clone, a background
+# `fetch --unshallow`, and on a rebuild of a clean tree a `git pull`. It chowns
+# the tree only when the top directory is still root's, so whatever the last two
+# write stays root-owned, and a later commit or edit dies with EACCES.
+#
+# Only when /workspaces is itself the mount, which is what a clone looks like. A
+# bind-mounted checkout is mounted one level down, and its files are the host's:
+# a chown there would rewrite ownership on the host.
+if mountpoint -q /workspaces; then
+  chown "${USERNAME}:${USERNAME}" /workspaces
+  find /workspaces -name node_modules -prune -o \
+    \( ! -user "${USERNAME}" -o ! -group "${USERNAME}" \) \
+    -exec chown -h "${USERNAME}:${USERNAME}" {} +
+fi
 
 printf '[fix-mounts] volumes are owned by %s\n' "$USERNAME"

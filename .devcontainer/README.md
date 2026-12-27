@@ -13,14 +13,48 @@ downloader as a product, and each tool gets its own.
 ## Getting started
 
 1. Docker Desktop running, and the **Dev Containers** VS Code extension.
-2. `F1` → **Dev Containers: Reopen in Container**. The first build takes a
-   while (the Playwright base image is ~2 GB) and ends with `npm ci`.
+2. `F1` → **Dev Containers: Clone Repository in Container Volume...**, and give
+   it `https://github.com/brunolabbe/tools`. No checkout on the host is needed.
+   The first build takes a while (the Playwright base image is ~2 GB) and ends
+   with `npm ci`.
 3. In the container's terminal, `claude` and follow the login. It is stored in
-   a named volume, so this is once per machine, not once per rebuild.
+   a named volume, so this is once per dev container, not once per rebuild.
 4. `gh auth login` if the agent should open PRs.
+
+To start from a branch, give its GitHub URL instead:
+`https://github.com/brunolabbe/tools/tree/<branch>`. To get back in later, use
+**File → Open Recent**, or the **Dev Volumes** list in the Remote Explorer.
 
 Then `npm run dev` (API on 8080, UI on 5173, both forwarded to Windows),
 `npm test`, `npm run e2e:downloader`, `npm run check` — all work with no further setup.
+
+## Where the code lives
+
+|                                | Clone in a volume (recommended)          | Bind mount                               |
+| ------------------------------ | ---------------------------------------- | ---------------------------------------- |
+| Command                        | **Clone Repository in Container Volume** | **Reopen in Container**, from a checkout |
+| Code is in                     | a Docker volume                          | your host checkout                       |
+| Visible to host tools          | no                                       | yes                                      |
+| What an agent can damage       | that clone                               | your real working tree                   |
+| `USER_UID` must match the host | no                                       | yes, see [Host uid](#host-uid)           |
+
+The same `devcontainer.json` serves both. With a clone, know that:
+
+- **The volume is the only copy.** Rebuilding the container keeps it; deleting
+  the volume, or pruning volumes in Docker, takes every unpushed commit with it.
+  Push what you want to keep.
+- **Files git ignores do not come along.** An API key in `tools/<tool>/.env` or a
+  personal `.claude/settings.local.json` has to be created again in the
+  container. Nothing needs one to start: `post-create.sh` writes the one
+  `.env.local` that matters.
+- **A rebuild may pull.** When the tree is clean, VS Code runs
+  `git pull --ff-only` on the current branch first.
+- **Each clone is its own dev container**, with its own logins, shell history and
+  `node_modules`. That also makes a second clone a clean way to run a second
+  agent.
+
+To move over from a bind mount, push your branches, then clone. Nothing is
+shared between the two, so the old checkout can stay as long as you like.
 
 ## What is where
 
@@ -28,10 +62,10 @@ Then `npm run dev` (API on 8080, UI on 5173, both forwarded to Windows),
 | --------------------- | --------------------------------------------------------------------------- |
 | `devcontainer.json`   | mounts, ports, capabilities, VS Code wiring                                 |
 | `Dockerfile`          | the image: Node 22 on Playwright's base, plus ffmpeg / yt-dlp / gh / claude |
-| `post-create.sh`      | runs once on create: `npm ci`, `.env.local`, sanity checks                  |
+| `post-create.sh`      | runs on each create: `npm ci`, `.env.local`, git history, sanity checks     |
 | `init-firewall.sh`    | runs on every start: default-deny egress                                    |
 | `allowed-domains.txt` | the egress allowlist — **edit this, not the script**                        |
-| `fix-mounts.sh`       | gives the container user its named volumes                                  |
+| `fix-mounts.sh`       | gives the container user its named volumes, and a cloned workspace          |
 
 ## Running agents without prompts
 
@@ -42,12 +76,13 @@ claude --dangerously-skip-permissions
 ```
 
 That flag is only reasonable because of what surrounds it: no host filesystem
-beyond this repo, no host credentials, no ambient cloud tokens, and egress
-limited to an allowlist. Do not use it on the Windows side.
+beyond, at most, a bind-mounted checkout of this repo, no host credentials, no
+ambient cloud tokens, and egress limited to an allowlist. Do not use it on the
+Windows side.
 
-The workspace bind mount is the one thing an agent can affect outside the
-container's lifetime — it is your real working tree. Commit often, or point the
-container at a dedicated clone.
+With a clone in a volume, an agent has no host files to touch at all. With a bind
+mount it is working in your real working tree, so commit often. In both cases it
+can push with whatever GitHub login the container has.
 
 ## The firewall
 
@@ -133,7 +168,10 @@ than a nested daemon on a working tree would be. Locally,
 
 ## node_modules
 
-The Windows checkout's `node_modules` holds win32 binaries (esbuild, rollup,
+This section is about the bind mount; a clone in a volume has no second install
+to collide with.
+
+A Windows checkout's `node_modules` holds win32 binaries (esbuild, rollup,
 `better-sqlite3`) that a Linux container cannot load. Named volumes are mounted
 over `node_modules` and `tools/downloader/web/node_modules` so the two installs never see
 each other. Neither host nor container needs cleaning when you switch between
@@ -145,7 +183,10 @@ lands on the host tree and the two builds start fighting.
 
 ## Host uid
 
-The checkout lives on a Linux filesystem (WSL), so the workspace bind mount
+This applies to the bind mount only. A clone in a volume is handed to the
+container user whatever its ids are, by VS Code and then by `fix-mounts.sh`.
+
+A checkout on a Linux filesystem (WSL) is bind-mounted as it is, so the workspace
 keeps its real ownership — Docker does not synthesise it the way it does for a
 Windows drive. The container user is therefore built at the host owner's ids:
 `USER_UID` / `USER_GID` in `devcontainer.json`, both 1000, which is the first

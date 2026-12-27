@@ -2,9 +2,14 @@
 //
 // The shape of it: an agent runs inside with permission prompts off, the
 // container is the security boundary, and outbound traffic is limited to an
-// allowlist (see allowed-domains.txt and init-firewall.sh). The workspace is a
-// bind mount, so edits show up in VS Code on Windows immediately; node_modules
-// is not, because a Windows checkout's node_modules holds win32 binaries.
+// allowlist (see allowed-domains.txt and init-firewall.sh).
+//
+// The workspace comes from one of two places, and this file serves both: a
+// clone inside a Docker volume ("Clone Repository in Container Volume", the
+// recommended one), or a bind mount of a host checkout ("Reopen in Container").
+// There is deliberately no "workspaceMount" or "workspaceFolder" here: VS Code
+// ignores both when it clones into a volume, so setting them would only break
+// the bind mount.
 //
 // See .devcontainer/README.md before changing anything here.
 {
@@ -17,9 +22,10 @@
       "PLAYWRIGHT_VERSION": "1.62.1",
       "YTDLP_VERSION": "2026.10.26",
       "NODE_MAJOR": "22",
-      // The container user's ids. They must equal the owner of the checkout on
-      // the host, because the workspace is a bind mount from a Linux
-      // filesystem and its uid is not remapped. 1000 is the first user account
+      // The container user's ids. They matter only for a bind-mounted checkout:
+      // they must equal its owner on the host, because a bind mount from a
+      // Linux filesystem does not remap uids. A clone in a volume is chowned to
+      // this user whatever the ids are. 1000 is the first user account
       // on a stock WSL distro; change both if `id -u`/`id -g` there says
       // otherwise.
       "USER_UID": "1000",
@@ -68,7 +74,9 @@
       "target": "/commandhistory",
       "type": "volume"
     },
-    // Linux node_modules, kept off the Windows bind mount. Both paths are
+    // Linux node_modules, kept off a bind-mounted checkout, whose own may hold
+    // win32 binaries. A clone in a volume does not need the separation, but
+    // mounts cannot be conditional and it does no harm there. Both paths are
     // listed because npm currently nests one under the downloader's web
     // workspace; if a future install nests another, add it here rather than
     // letting it land on the host tree.
@@ -126,7 +134,7 @@
       ],
       "settings": {
         "terminal.integrated.defaultProfile.linux": "bash",
-        // The repo is edited from Windows and built here; CRLF creeping into a
+        // The repo may be edited from Windows and built here; CRLF creeping into a
         // shell script under .devcontainer breaks the container itself.
         "files.eol": "\n",
         "editor.formatOnSave": true,
