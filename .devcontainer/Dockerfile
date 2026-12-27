@@ -107,8 +107,8 @@ RUN curl -fsSL -o /usr/local/bin/yt-dlp \
       "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp_linux" \
   && chmod 0755 /usr/local/bin/yt-dlp
 
-# The workspace is a bind mount from a real Linux filesystem (the checkout lives
-# in WSL, not on a Windows drive), so its ownership comes through as-is — uid
+# When the workspace is a bind mount from a real Linux filesystem (a checkout in
+# WSL, not on a Windows drive), its ownership comes through as-is — uid
 # 1000 for a first user account. Playwright's pwuser is 1001, which makes the
 # whole working tree read-only to the agent: postCreateCommand dies on the first
 # file it writes, and every later edit would too. So renumber pwuser to match.
